@@ -151,6 +151,7 @@ export function keySteps() {
     h("li", {}, h("a", { href: KEY_URL, target: "_blank", rel: "noopener" }, "Відкрийте сторінку ключа на GitHub"), " і ввійдіть у свій акаунт."),
     h("li", {}, "У «Repository access» оберіть «Only select repositories» і репозиторій ", h("b", {}, name), "."),
     h("li", {}, "У «Permissions» має бути «Contents: Read and write»."),
+    h("li", {}, "У «Expiration» оберіть найдовший термін (до року), інакше ключ доведеться міняти щомісяця."),
     h("li", {}, "Натисніть «Generate token», скопіюйте ключ і вставте сюди."));
 }
 

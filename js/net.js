@@ -183,11 +183,13 @@ let running = null, again = false;
 /** Full cycle: pull, push, media. Safe to call often. */
 export function syncNow({ quiet = true } = {}) {
   if (running) { again = true; return running; }
+  // Checked before `running` is set: a throw before the first await would run
+  // `finally` first and leave the rejected promise in `running` for good.
+  if (!token()) return Promise.reject(new AuthError("Немає ключа GitHub"));
   running = (async () => {
     net.syncing = true;
     notify();
     try {
-      if (!token()) throw new AuthError("Немає ключа GitHub");
       do { again = false; await pull(); await push(); } while (again);
       net.error = null;
       net.lastSync = Date.now();
