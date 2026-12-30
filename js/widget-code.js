@@ -12,7 +12,7 @@ const KEY = ${JSON.stringify(token)};
 const BG_TOP = new Color("#2f5bea");
 const BG_BOTTOM = new Color("#121624");
 const fm = FileManager.local();
-const cachePath = fm.joinPath(fm.documentsDirectory(), "ankivan-widget.json");
+const cachePath = fm.joinPath(fm.documentsDirectory(), "ankivan-widget-gh.json");
 
 function summary(x) {
   const t = new Date(Date.now() - x.roll * 3600000);
@@ -24,19 +24,32 @@ function summary(x) {
     week: [0, 1, 2, 3, 4, 5, 6].map(n), updated: x.updated / 1000 };
 }
 
+let problem = "Немає інтернету";
+
 async function load() {
   try {
     const req = new Request("https://api.github.com/repos/" + REPO + "/contents/widget.json");
     req.headers = { Authorization: "Bearer " + KEY, Accept: "application/vnd.github.raw" };
     req.timeoutInterval = 10;
-    const data = await req.loadJSON();
-    if (!data.heat) throw new Error("no data");
+    const text = await req.loadString();
+    const code = req.response.statusCode;
+    if (code === 401) problem = "Ключ неправильний або застарів. Скопіюйте код віджета з Ankivan ще раз.";
+    else if (code === 404) problem = "Ще немає даних. Відкрийте Ankivan, щоб він синхронізувався.";
+    else if (code !== 200) problem = "GitHub відповів: " + code;
+    if (code !== 200) throw new Error(problem);
+    const data = JSON.parse(text);
+    if (!data.heat || !data.due) throw new Error("no data");
     fm.writeString(cachePath, JSON.stringify(data));
     return summary(data);
   } catch (e) {
     if (!fm.fileExists(cachePath)) return null;
     return { ...summary(JSON.parse(fm.readString(cachePath))), stale: true };
   }
+}
+
+function cards(n) {
+  const w = days(n);
+  return n + (w === "день" ? " картка" : w === "дні" ? " картки" : " карток");
 }
 
 function days(n) {
@@ -63,7 +76,7 @@ if (family.startsWith("accessory")) {
   if (!d) {
     w.addText("Ankivan: немає даних");
   } else if (family === "accessoryInline") {
-    w.addText(\`🔥 \${d.streak} · \${d.due} карток\`);
+    w.addText(\`🔥 \${d.streak} · \${cards(d.due)}\`);
   } else if (family === "accessoryCircular") {
     w.addAccessoryWidgetBackground = true;
     const t = w.addText("🔥" + d.streak);
@@ -75,7 +88,7 @@ if (family.startsWith("accessory")) {
   } else {
     const t = w.addText(\`🔥 \${d.streak} \${days(d.streak)} поспіль\`);
     t.font = Font.boldRoundedSystemFont(15);
-    const s = w.addText(d.active_today ? \`✓ сьогодні \${d.today} · чекають \${d.due}\` : \`Чекають \${d.due} карток\`);
+    const s = w.addText(d.active_today ? \`✓ сьогодні \${d.today} · чекають \${d.due}\` : \`До повторення: \${cards(d.due)}\`);
     s.font = Font.systemFont(12);
   }
 } else {
@@ -89,7 +102,7 @@ if (family.startsWith("accessory")) {
     t.font = Font.boldRoundedSystemFont(16);
     t.textColor = Color.white();
     w.addSpacer(6);
-    const s = w.addText("Немає даних. Перевірте ключ та інтернет.");
+    const s = w.addText(problem);
     s.font = Font.systemFont(12);
     s.textColor = Color.white();
   } else {
@@ -105,7 +118,7 @@ if (family.startsWith("accessory")) {
     lbl.font = Font.mediumRoundedSystemFont(13);
     lbl.textColor = new Color("#ffffff", 0.85);
     w.addSpacer();
-    const due = w.addText(d.due ? \`\${d.due} карток чекають\` : "Усе повторено ✓");
+    const due = w.addText(d.due ? \`\${cards(d.due)} сьогодні\` : "Усе повторено ✓");
     due.font = Font.boldRoundedSystemFont(14);
     due.textColor = Color.white();
     const sub = w.addText(d.active_today ? \`сьогодні: \${d.today}\` : "сьогодні ще не вчились");

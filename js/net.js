@@ -171,9 +171,13 @@ async function push() {
     await putFile(path, done.sha, text);
     await kvSet("statsSent", at);
   }
-  if (batch.length) {
+  // Also before the first answer: the widget needs the file to show anything.
+  if (batch.length || !tree.files["widget.json"]) {
     const text = JSON.stringify(widgetData());
-    await write("widget.json", text, tree.files["widget.json"], () => text).catch((e) => console.warn("widget", e));
+    await write("widget.json", text, tree.files["widget.json"], () => text).catch((e) => {
+      if (e instanceof AuthError) throw e;
+      console.warn("widget", e);
+    });
   }
   await kvSet("tree", tree);
 }
