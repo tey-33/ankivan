@@ -115,7 +115,10 @@ export function checkTyped(typed, expected) {
   add(full);
   // alternatives: "a / b", "a; b", "a або b", and "a, b" -- but a comma before
   // a plural marker ("die Kraft, -\u0308e") belongs to the word
-  for (const part of full.split(/[;/|]| або | or |,(?!\s*[-\u2010-\u2014\u0308\u00a8])/)) add(part);
+  const SEP = /[;/|]| або | or |,(?!\s*[-\u2010-\u2014\u0308\u00a8])/;
+  for (const part of full.split(SEP)) add(part);
+  // a separator inside "(...)" must not cut a word off from its note
+  for (const part of full.replace(/\([^)]*\)/g, " ").split(SEP)) add(part);
   // ignore a leading English "to"/"the"/"a"
   const strip = (x) => x.replace(/^(the|a|an|to) /, "");
   for (const v of variants) {
