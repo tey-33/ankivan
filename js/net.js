@@ -7,19 +7,21 @@
 //
 // Each device writes only its own files, so two devices never overwrite each other.
 
-import { S, save, putFile, dropFile, rebuild, mergeStats, parseLog, pendingSent } from "./store.js";
-import { haveMedia, storeMedia, storePack, readMedia, preload } from "./media.js";
+import { S, save, putFile, dropFile, rebuild, mergeStats, parseLog, pendingSent, setPending } from "./store.js";
+import { haveMedia, storeMedia, storePack, readMedia, rawMedia, preload } from "./media.js";
 import { kvGet, kvSet } from "./db.js";
+import { backup } from "./backup.js";
 import { widgetData } from "./widget-data.js";
 
 export const net = {
-  online: null, syncing: false, error: null,
+  online: null, syncing: false, error: null, damage: null,
   lastSync: Number(localStorage.getItem("ankivan_last_sync") || 0),
   media: { total: 0, cached: 0, running: false },
   listeners: new Set(),
 };
 
 export class AuthError extends Error {}
+export class DamageError extends Error {}
 
 export const repo = () => localStorage.getItem("ankivan_repo")
   || (location.hostname.endsWith(".github.io") ? location.hostname.split(".")[0] : "tey-33") + "/ankivan-data";
@@ -107,22 +109,91 @@ async function write(path, content, sha, merge) {
 
 // ---------------------------------------------------------------- pull
 
-async function pull() {
+const isText = (p) => p === "base.json" || p.startsWith("log/") || p.startsWith("state/");
+const mediaOf = (files) => Object.fromEntries(Object.entries(files).filter(([p]) => p.startsWith("media/")));
+let texts = {}; // downloaded but not accepted yet: sha -> text
+
+/** Ask GitHub what is there now. */
+async function look() {
   tree ||= (await kvGet("tree")) || null;
   if (tree?.repo !== repo()) tree = null;
+  known ||= (await kvGet("mediaKnown")) || mediaOf(tree?.files || {});
   const r = await gh("git/trees/main?recursive=1", { etag: tree?.etag });
-  if (!r.same) tree = { repo: repo(), etag: r.etag, files: Object.fromEntries(r.data.tree.filter((f) => f.type === "blob").map((f) => [f.path, f.sha])) };
-  const want = Object.keys(tree.files).filter((p) => (p === "base.json" || p.startsWith("log/") || p.startsWith("state/")) && S.files[p]?.sha !== tree.files[p]);
-  let base = false, logs = false;
+  if (r.same) return;
+  if (r.data.truncated) throw new Error("Список файлів на GitHub неповний");
+  tree = { repo: repo(), etag: r.etag, files: Object.fromEntries(r.data.tree.filter((f) => f.type === "blob").map((f) => [f.path, f.sha])) };
+}
+let known = null; // media files seen in the repository: path -> sha
+
+async function download() {
+  const want = Object.keys(tree.files).filter((p) => isText(p) && S.files[p]?.sha !== tree.files[p]);
+  const got = {};
   await Promise.all(want.map(async (p) => {
-    const { text } = await gh("git/blobs/" + tree.files[p], { raw: true, timeout: 120000 });
+    const sha = tree.files[p];
+    got[p] = texts[sha] ??= (await gh("git/blobs/" + sha, { raw: true, timeout: 120000 })).text;
+  }));
+  return got;
+}
+
+/**
+ * Files that lost something this device still has. The app only ever adds:
+ * log lines, notes and media never disappear by themselves, so this means
+ * someone else wrote to the repository (a stolen key) or went back to a copy.
+ */
+function findDamage(got) {
+  const bad = [];
+  for (const [p, f] of Object.entries(S.files)) {
+    if (p !== "base.json" && !p.startsWith("log/")) continue;
+    if (!tree.files[p]) { bad.push(p); continue; }
+    if (got[p] === undefined) continue;
+    if (p === "base.json") {
+      try {
+        const ids = new Set(JSON.parse(got[p]).notes.map((n) => n.id));
+        if (JSON.parse(f.text).notes.some((n) => !ids.has(n.id))) bad.push(p);
+      } catch { bad.push(p); }
+    } else {
+      const have = new Set(parseLog(got[p]).map((e) => e.u));
+      if (parseLog(f.text).some((e) => !have.has(e.u))) bad.push(p);
+    }
+  }
+  if (S.model) for (const [p, sha] of Object.entries(known)) if (tree.files[p] !== sha) bad.push(p);
+  return bad;
+}
+
+const copyNow = (force) => backup(force).catch((e) => console.warn("backup", e));
+
+async function pull(accept) {
+  await copyNow(accept); // before anything from outside touches the device
+  await look();
+  let got = await download(), bad = findDamage(got);
+  // Right after a write GitHub can still show the state before it.
+  for (let i = 0; i < 2 && bad.length && !accept && !net.damage; i++) {
+    await new Promise((ok) => setTimeout(ok, 2500));
+    tree.etag = undefined;
+    await look();
+    got = await download();
+    bad = findDamage(got);
+  }
+  net.damage = bad.length && !accept ? bad : null;
+  if (net.damage) throw new DamageError("У сховищі на GitHub зникла частина даних. Синхронізацію зупинено, на цьому пристрої все ціле");
+  if (!tree.files["base.json"]) throw new Error("У репозиторії немає base.json");
+  await apply(got);
+}
+
+/** Take over the downloaded files. */
+async function apply(got) {
+  let base = false, logs = false;
+  if (got["base.json"] !== undefined) await copyNow(true);
+  await Promise.all(Object.entries(got).map(async ([p, text]) => {
     await putFile(p, tree.files[p], text);
     if (p === "base.json") base = true;
     else if (p.startsWith("log/")) logs = true;
     else if (p !== `state/${device}.json`) { try { mergeStats(JSON.parse(text)); } catch { /* ignore */ } }
   }));
   for (const p of Object.keys(S.files)) if (!tree.files[p]) { await dropFile(p); logs = true; }
-  if (!tree.files["base.json"]) throw new Error("У репозиторії немає base.json");
+  texts = {};
+  known = mediaOf(tree.files);
+  await kvSet("mediaKnown", known);
   await kvSet("tree", tree);
   if (base || logs || !S.model) rebuild(base);
 }
@@ -185,16 +256,25 @@ async function push() {
 let running = null, again = false;
 
 /** Full cycle: pull, push, media. Safe to call often. */
-export function syncNow({ quiet = true } = {}) {
+export function syncNow({ quiet = true, accept = false } = {}) {
+  if (running && accept) return running.catch(() => {}).then(() => syncNow({ quiet, accept }));
   if (running) { again = true; return running; }
   // Checked before `running` is set: a throw before the first await would run
   // `finally` first and leave the rejected promise in `running` for good.
   if (!token()) return Promise.reject(new AuthError("Немає ключа GitHub"));
+  return job(async () => {
+    do { again = false; await pull(accept); await push(); } while (again);
+    await copyNow();
+  }, quiet);
+}
+
+/** One job with the repository at a time. */
+function job(work, quiet) {
   running = (async () => {
     net.syncing = true;
     notify();
     try {
-      do { again = false; await pull(); await push(); } while (again);
+      await work();
       net.error = null;
       net.lastSync = Date.now();
       localStorage.setItem("ankivan_last_sync", String(net.lastSync));
@@ -211,6 +291,81 @@ export function syncNow({ quiet = true } = {}) {
     }
   })();
   return running;
+}
+
+// ---------------------------------------------------------------- repair
+
+async function alone(work) {
+  while (running) await running.catch(() => {});
+  if (!token()) throw new AuthError("Немає ключа GitHub");
+  return job(work, false);
+}
+
+/** Put back media files that disappeared or were changed. Returns how many this device lacks. */
+async function repairMedia() {
+  let lost = 0;
+  for (const [p, sha] of Object.entries(known)) {
+    if (tree.files[p] === sha) continue;
+    const bytes = await rawMedia(p);
+    if (bytes) await write(p, bytes, tree.files[p]);
+    else lost++;
+  }
+  return lost;
+}
+
+/** Put back what disappeared from the repository; newer additions stay. */
+export async function repair() {
+  let lost = 0;
+  await alone(async () => {
+    await copyNow(true);
+    await look();
+    const got = await download();
+    for (const p of findDamage(got)) {
+      if (!S.files[p]) continue; // media, below
+      let text = S.files[p].text;
+      if (p !== "base.json" && got[p]) {
+        const have = new Set(parseLog(text).map((e) => e.u));
+        text += parseLog(got[p]).filter((e) => e.u && !have.has(e.u)).map((e) => JSON.stringify(e) + "\n").join("");
+      }
+      const done = await write(p, text, tree.files[p]);
+      await putFile(p, done.sha, text);
+      delete got[p];
+    }
+    lost = await repairMedia();
+    await apply(got);
+    net.damage = null;
+    rebuild(true);
+    await push();
+  });
+  return lost;
+}
+
+/** Make the repository and this device look like the copy `b` (from openBackup). */
+export async function restore(b) {
+  await alone(async () => {
+    await backup(true); // the way back; without it better not start
+    await look();
+    for (const p of Object.keys(tree.files)) {
+      if (p.startsWith("log/") && !b.files[p]) await putFile(p, (await write(p, "\n", tree.files[p])).sha, "\n");
+    }
+    for (const [p, f] of Object.entries(b.files)) {
+      if (tree.files[p] !== f.sha) await write(p, f.text, tree.files[p]);
+      await putFile(p, f.sha, f.text);
+    }
+    await repairMedia();
+    await setPending(b.pending);
+    S.stats = { ...structuredClone(b.stats), resetAt: Date.now() };
+    await save("stats");
+    texts = {};
+    known = mediaOf(tree.files);
+    await kvSet("mediaKnown", known);
+    net.damage = null;
+    rebuild(true);
+    await push();
+    const text = JSON.stringify(widgetData());
+    await write("widget.json", text, tree.files["widget.json"], () => text).catch((e) => console.warn("widget", e));
+    await kvSet("tree", tree);
+  });
 }
 
 // ---------------------------------------------------------------- media

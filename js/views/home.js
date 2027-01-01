@@ -13,6 +13,7 @@ export function statusPill() {
     const pend = S.pending.length;
     let text, cls;
     if (net.syncing) { text = "Синхронізація…"; cls = "on"; }
+    else if (net.damage) { text = "Синхронізацію зупинено"; cls = "off"; }
     else if (net.online === false) { text = pend ? `Офлайн · ${pend} в черзі` : "Офлайн"; cls = "off"; }
     else if (net.online) { text = pend ? `${pend} в черзі` : "Синхронізовано"; cls = "on"; }
     else { text = "…"; cls = ""; }

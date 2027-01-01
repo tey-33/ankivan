@@ -703,3 +703,9 @@ details > summary { padding: 12px 4px; font-weight: 600; color: var(--accent); c
 .steps li { margin: 8px 0; }
 .steps a { color: var(--accent); font-weight: 600; }
 .first-run .note { padding: 12px 14px; border-radius: 14px; background: var(--accent-soft); font-size: 15px; margin: 0; }
+
+/* backup copies */
+.copies > div { align-items: center; }
+.copies .btn { color: var(--accent); min-height: 0; padding: 8px 14px; font-size: 14px; }
+.damage { margin: 18px 0 0; padding: 16px; border-radius: var(--r); background: var(--surface); border: 2px solid var(--again); display: grid; gap: 10px; }
+.damage p { margin: 0; font-size: 15px; }

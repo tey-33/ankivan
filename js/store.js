@@ -106,6 +106,12 @@ export async function pendingSent(us) {
   await run("pending", "readwrite", (s) => { for (const u of us) s.delete(u); });
 }
 
+/** Replace everything not uploaded yet (going back to a backup copy). */
+export async function setPending(list) {
+  S.pending = list;
+  await run("pending", "readwrite", (s) => { s.clear(); for (const e of list) s.put(e, e.u); });
+}
+
 /** Recompute from files + pending. */
 export function rebuild(newBase = false) {
   if (newBase || !S.model) {

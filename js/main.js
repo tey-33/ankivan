@@ -1,7 +1,7 @@
 // Boot + hash router.
 
 import { S, loadAll } from "./store.js";
-import { net, syncNow, setToken, token, repo, AuthError, cacheMedia } from "./net.js";
+import { net, syncNow, setToken, token, repo, AuthError, DamageError, cacheMedia } from "./net.js";
 import { preload } from "./media.js";
 import { h } from "./util.js";
 import * as audio from "./audio.js";
@@ -134,6 +134,7 @@ export function keyForm(onDone) {
       await syncNow({ quiet: false });
       onDone();
     } catch (e) {
+      if (e instanceof DamageError && S.snap) { onDone(); return; } // the key itself works
       if (old || e instanceof AuthError) setToken(old);
       err.textContent = e.message === "offline" ? "Немає інтернету" : e.message;
       err.hidden = false;

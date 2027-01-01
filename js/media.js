@@ -54,6 +54,13 @@ export async function haveMedia() {
   return have;
 }
 
+/** A file of the repository's media folder as it was downloaded, or null. */
+export async function rawMedia(path) {
+  const name = path.split("/").pop();
+  const r = await (await caches.open(MEDIA_CACHE)).match(path.startsWith("media/u/") ? keyOf(name) : packKey(name));
+  return r ? r.arrayBuffer() : null;
+}
+
 export async function readMedia(name) {
   const cache = await caches.open(MEDIA_CACHE);
   const own = await cache.match(keyOf(name));

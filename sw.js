@@ -1,6 +1,6 @@
 // Service worker: the app itself works offline. Everything is served from one
 // cache per version; a new version is downloaded whole and then takes over.
-const VERSION = "4.0.3";
+const VERSION = "4.1.0";
 const CACHE = "ankivan-shell-gh-" + VERSION;
 const SHELL = [
   "./",
@@ -8,6 +8,7 @@ const SHELL = [
   "icon-512.png",
   "index.html",
   "js/audio.js",
+  "js/backup.js",
   "js/cards.js",
   "js/db.js",
   "js/fsrs.js",
